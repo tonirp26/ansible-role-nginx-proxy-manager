@@ -1,0 +1,41 @@
+---
+# Nginx Proxy Manager installs certbot plugins in this virtualenv at runtime.
+- name: Ensure certbot virtualenv directory is present.
+  ansible.builtin.file:
+    path: /opt/certbot
+    state: directory
+    owner: nginx
+    group: nginx
+    mode: "0755"
+
+- name: Ensure certificates directory is present.
+  ansible.builtin.file:
+    path: /etc/letsencrypt
+    state: directory
+    owner: nginx
+    group: nginx
+    mode: "0750"
+
+- name: Install certbot.
+  ansible.builtin.pip:
+    name:
+      - setuptools
+      - wheel
+      - certbot
+      - certbot-dns-cloudflare
+    virtualenv: /opt/certbot
+    virtualenv_command: python3 -m venv
+  become: true
+  become_user: nginx
+
+- name: Create certbot symlink.
+  ansible.builtin.file:
+    src: /opt/certbot/bin/certbot
+    dest: /usr/local/bin/certbot
+    state: link
+
+- name: Get certbot version.
+  ansible.builtin.command:
+    cmd: /opt/certbot/bin/pip show certbot
+  register: nginx_proxy_manager_certbot
+  changed_when: false

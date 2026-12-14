@@ -1,0 +1,21 @@
+[Unit]
+Description=Nginx Proxy Manager
+After=network.target nginx.service
+Wants=nginx.service
+
+[Service]
+Type=simple
+User=nginx
+Group=nginx
+# The backend runs "nginx -t", which opens the configured ports.
+AmbientCapabilities=CAP_NET_BIND_SERVICE
+Environment=NODE_ENV=production
+Environment=CERTBOT_VERSION={{ nginx_proxy_manager_certbot.stdout | regex_search('(?m)^Version: (.+)$', '\\1') | first }}
+EnvironmentFile=/etc/nginx-proxy-manager.env
+ExecStartPre=/bin/mkdir -p /tmp/nginx/body
+ExecStart=/usr/bin/node --abort_on_uncaught_exception --max_old_space_size=250 index.js
+WorkingDirectory=/app
+Restart=on-failure
+
+[Install]
+WantedBy=multi-user.target

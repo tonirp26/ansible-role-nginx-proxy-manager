@@ -1,0 +1,13 @@
+---
+# Variables for Nginx Proxy Manager installation.
+nginx_proxy_manager_version: "2.17.1"
+nginx_proxy_manager_source_dir: "/opt/nginxproxymanager"
+nginx_proxy_manager_yarn_version: "1.22.22"
+
+# Port of the admin interface.
+nginx_proxy_manager_admin_port: 81
+
+# Variables for OpenResty installation.
+# The checksum must be updated together with the version.
+nginx_proxy_manager_openresty_version: "1.31.9.1"
+nginx_proxy_manager_openresty_checksum: "sha256:71d49935bdc186dafc1f4b0a8ba44dba1bf4abc8ca52d4621f2039ec8fdcc95f"

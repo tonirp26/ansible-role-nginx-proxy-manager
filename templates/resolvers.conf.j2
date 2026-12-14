@@ -1,0 +1,1 @@
+resolver{% for server in ansible_facts['dns']['nameservers'] %} {{ '[' ~ server ~ ']' if ':' in server else server }}{% endfor %};

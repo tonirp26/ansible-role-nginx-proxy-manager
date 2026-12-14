@@ -1,0 +1,101 @@
+---
+- name: Ensure data directories are present.
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: directory
+    owner: nginx
+    group: nginx
+    mode: "0755"
+  loop:
+    - /data
+    - /data/access
+    - /data/custom_ssl
+    - /data/letsencrypt-acme-challenge
+    - /data/logs
+    - /data/nginx
+    - /data/nginx/dead_host
+    - /data/nginx/default_host
+    - /data/nginx/default_www
+    - /data/nginx/proxy_host
+    - /data/nginx/redirection_host
+    - /data/nginx/stream
+    - /data/nginx/temp
+
+- name: Create nginx configuration symlink.
+  ansible.builtin.file:
+    src: /etc/nginx/nginx.conf
+    dest: /etc/nginx/conf/nginx.conf
+    state: link
+    force: true
+  notify: Restart Nginx
+
+- name: Generate dummy certificate.
+  ansible.builtin.command:
+    cmd: >-
+      openssl req -new -newkey rsa:2048 -days 3650 -nodes -x509
+      -subj "/O=Nginx Proxy Manager/OU=Dummy Certificate/CN=localhost"
+      -keyout /data/nginx/dummykey.pem
+      -out /data/nginx/dummycert.pem
+    creates: /data/nginx/dummycert.pem
+  become: true
+  become_user: nginx
+
+- name: Configure nginx resolvers.
+  ansible.builtin.template:
+    src: resolvers.conf.j2
+    dest: /etc/nginx/conf.d/include/resolvers.conf
+    owner: nginx
+    group: nginx
+    mode: "0644"
+  notify: Restart Nginx
+
+# Shared by nginx and the backend to identify the real client address.
+- name: Generate peer secret.
+  ansible.builtin.shell:
+    cmd: umask 077 && echo "NPM_PEER_SECRET=$(openssl rand -hex 32)" > /etc/nginx-proxy-manager.env
+    creates: /etc/nginx-proxy-manager.env
+  notify: Restart NPM
+
+- name: Read peer secret.
+  ansible.builtin.slurp:
+    src: /etc/nginx-proxy-manager.env
+  register: nginx_proxy_manager_peer_secret
+  no_log: true
+
+- name: Read admin interface template.
+  ansible.builtin.slurp:
+    src: /etc/nginx/conf.d/production.conf.template
+  register: nginx_proxy_manager_admin_template
+
+- name: Configure admin interface.
+  ansible.builtin.copy:
+    content: >-
+      {{ nginx_proxy_manager_admin_template.content | b64decode
+      | replace('{{NPM_ADMIN_PORT}}', nginx_proxy_manager_admin_port | string)
+      | replace('{{NPM_PEER_SECRET}}', (nginx_proxy_manager_peer_secret.content | b64decode | trim).split('=')[1]) }}
+    dest: /etc/nginx/conf.d/production.conf
+    owner: nginx
+    group: nginx
+    mode: "0640"
+  no_log: true
+  notify: Restart Nginx
+
+- name: Configure backend database.
+  ansible.builtin.template:
+    src: production.json.j2
+    dest: /app/config/production.json
+    owner: nginx
+    group: nginx
+    mode: "0640"
+  notify: Restart NPM
+
+- name: Copy systemd npm configuration template in place.
+  ansible.builtin.template:
+    src: npm.service.j2
+    dest: /etc/systemd/system/npm.service
+    owner: root
+    group: root
+    mode: "0644"
+  notify:
+    - Reload systemd
+    - Restart NPM

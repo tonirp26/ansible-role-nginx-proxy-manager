@@ -1,0 +1,137 @@
+---
+- name: Install yarn.
+  ansible.builtin.command:
+    cmd: "npm install --global --prefix /usr/local yarn@{{ nginx_proxy_manager_yarn_version }}"
+    creates: /usr/local/bin/yarn
+
+- name: Create python symlink.
+  ansible.builtin.file:
+    src: /usr/bin/python3
+    dest: /usr/bin/python
+    state: link
+
+- name: Remove previous source code.
+  ansible.builtin.file:
+    path: "{{ nginx_proxy_manager_source_dir }}"
+    state: absent
+
+- name: Ensure source directory is present.
+  ansible.builtin.file:
+    path: "{{ nginx_proxy_manager_source_dir }}"
+    state: directory
+    owner: nginx
+    group: nginx
+    mode: "0755"
+
+- name: Download and extract Nginx Proxy Manager.
+  ansible.builtin.unarchive:
+    src: "https://github.com/NginxProxyManager/nginx-proxy-manager/archive/refs/tags/v{{ nginx_proxy_manager_version }}.tar.gz"
+    dest: "{{ nginx_proxy_manager_source_dir }}"
+    remote_src: true
+    owner: nginx
+    group: nginx
+    extra_opts:
+      - --strip-components=1
+
+- name: Set application version.
+  ansible.builtin.replace:
+    path: "{{ nginx_proxy_manager_source_dir }}/{{ item }}/package.json"
+    regexp: '"version": "[^"]*"'
+    replace: '"version": "{{ nginx_proxy_manager_version }}"'
+  loop:
+    - backend
+    - frontend
+
+- name: Add source code adaptation tasks.
+  ansible.builtin.include_tasks: adapt_source.yml
+
+- name: Install frontend dependencies.
+  ansible.builtin.command:
+    cmd: yarn install --frozen-lockfile --network-timeout 600000
+    chdir: "{{ nginx_proxy_manager_source_dir }}/frontend"
+  environment:
+    NODE_OPTIONS: "--max_old_space_size=2048 --openssl-legacy-provider"
+  become: true
+  become_user: nginx
+  changed_when: true
+
+- name: Compile frontend locales.
+  ansible.builtin.command:
+    cmd: yarn locale-compile
+    chdir: "{{ nginx_proxy_manager_source_dir }}/frontend"
+  environment:
+    NODE_OPTIONS: "--max_old_space_size=2048 --openssl-legacy-provider"
+  become: true
+  become_user: nginx
+  changed_when: true
+
+- name: Build frontend.
+  ansible.builtin.command:
+    cmd: yarn build
+    chdir: "{{ nginx_proxy_manager_source_dir }}/frontend"
+  environment:
+    NODE_OPTIONS: "--max_old_space_size=2048 --openssl-legacy-provider"
+  become: true
+  become_user: nginx
+  changed_when: true
+
+- name: Remove previous application.
+  ansible.builtin.file:
+    path: /app
+    state: absent
+
+- name: Ensure application directories are present.
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: directory
+    owner: nginx
+    group: nginx
+    mode: "0755"
+  loop:
+    - /app
+    - /app/frontend
+    - /var/www/html
+
+- name: Copy application and nginx files.
+  ansible.builtin.copy:
+    src: "{{ nginx_proxy_manager_source_dir }}/{{ item.src }}"
+    dest: "{{ item.dest }}"
+    remote_src: true
+    owner: nginx
+    group: nginx
+    mode: preserve
+  loop:
+    - src: backend/
+      dest: /app/
+    - src: frontend/dist/
+      dest: /app/frontend/
+    - src: docker/rootfs/var/www/html/
+      dest: /var/www/html/
+    - src: docker/rootfs/etc/nginx/
+      dest: /etc/nginx/
+  notify: Restart Nginx
+
+- name: Install backend dependencies.
+  ansible.builtin.command:
+    cmd: yarn install --frozen-lockfile --network-timeout 600000
+    chdir: /app
+  become: true
+  become_user: nginx
+  changed_when: true
+
+- name: Clean yarn cache.
+  ansible.builtin.command:
+    cmd: yarn cache clean
+    chdir: /app
+  become: true
+  become_user: nginx
+  changed_when: true
+
+- name: Mark this version as installed.
+  ansible.builtin.copy:
+    content: ""
+    dest: "/app/.installed-{{ nginx_proxy_manager_version }}"
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Restart NPM

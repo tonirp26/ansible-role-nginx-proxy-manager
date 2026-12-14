@@ -1,0 +1,112 @@
+---
+# OpenResty is  a distribution of nginx.
+- name: Check installed OpenResty version.
+  ansible.builtin.command:
+    cmd: /usr/local/openresty/nginx/sbin/nginx -v
+  register: nginx_proxy_manager_openresty_installed
+  changed_when: false
+  failed_when: false
+
+- name: Check if OpenResty must be built.
+  ansible.builtin.set_fact:
+    nginx_proxy_manager_openresty_build: >-
+      {{ nginx_proxy_manager_openresty_installed.stderr | default('')
+      != 'nginx version: openresty/' ~ nginx_proxy_manager_openresty_version }}
+
+- name: Build and install OpenResty.
+  when: nginx_proxy_manager_openresty_build
+  block:
+    - name: Download OpenResty.
+      ansible.builtin.get_url:
+        url: "https://openresty.org/download/openresty-{{ nginx_proxy_manager_openresty_version }}.tar.gz"
+        dest: "/opt/openresty-{{ nginx_proxy_manager_openresty_version }}.tar.gz"
+        checksum: "{{ nginx_proxy_manager_openresty_checksum }}"
+        mode: "0644"
+
+    - name: Extract OpenResty.
+      ansible.builtin.unarchive:
+        src: "/opt/openresty-{{ nginx_proxy_manager_openresty_version }}.tar.gz"
+        dest: /opt
+        remote_src: true
+
+    - name: Configure OpenResty.
+      ansible.builtin.command:
+        cmd: >-
+          ./configure
+          --with-http_v2_module
+          --with-http_realip_module
+          --with-http_stub_status_module
+          --with-http_ssl_module
+          --with-http_sub_module
+          --with-http_auth_request_module
+          --with-pcre-jit
+          --with-stream
+          --with-stream_ssl_module
+        chdir: "/opt/openresty-{{ nginx_proxy_manager_openresty_version }}"
+      changed_when: true
+
+    - name: Build OpenResty.
+      ansible.builtin.command:
+        cmd: "make -j{{ ansible_facts['processor_nproc'] }}"
+        chdir: "/opt/openresty-{{ nginx_proxy_manager_openresty_version }}"
+      changed_when: true
+
+    - name: Install OpenResty.
+      ansible.builtin.command:
+        cmd: make install
+        chdir: "/opt/openresty-{{ nginx_proxy_manager_openresty_version }}"
+      changed_when: true
+      notify: Restart Nginx
+
+    - name: Remove OpenResty build directory.
+      ansible.builtin.file:
+        path: "/opt/openresty-{{ nginx_proxy_manager_openresty_version }}"
+        state: absent
+
+    - name: Remove OpenResty archive.
+      ansible.builtin.file:
+        path: "/opt/openresty-{{ nginx_proxy_manager_openresty_version }}.tar.gz"
+        state: absent
+
+- name: Create nginx binary symlink.
+  ansible.builtin.file:
+    src: /usr/local/openresty/nginx/sbin/nginx
+    dest: /usr/sbin/nginx
+    state: link
+
+- name: Create nginx directory symlink.
+  ansible.builtin.file:
+    src: /usr/local/openresty/nginx
+    dest: /etc/nginx
+    state: link
+
+# nginx runs without root privileges and needs to write in these directories.
+- name: Ensure nginx writable directories are present.
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: directory
+    owner: nginx
+    group: nginx
+    mode: "0755"
+  loop:
+    - /usr/local/openresty/nginx/logs
+    - /usr/local/openresty/nginx/fastcgi_temp
+    - /usr/local/openresty/nginx/proxy_temp
+    - /usr/local/openresty/nginx/scgi_temp
+    - /usr/local/openresty/nginx/uwsgi_temp
+    - /var/cache/nginx
+    - /var/cache/nginx/proxy_temp
+    - /var/lib/nginx/cache
+    - /var/lib/nginx/cache/public
+    - /var/lib/nginx/cache/private
+
+- name: Copy systemd nginx configuration template in place.
+  ansible.builtin.template:
+    src: nginx.service.j2
+    dest: /etc/systemd/system/nginx.service
+    owner: root
+    group: root
+    mode: "0644"
+  notify:
+    - Reload systemd
+    - Restart Nginx

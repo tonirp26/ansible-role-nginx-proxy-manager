@@ -1,0 +1,64 @@
+---
+# The upstream files are written for the official Docker image.
+- name: Remove configuration not used in production.
+  ansible.builtin.file:
+    path: "{{ nginx_proxy_manager_source_dir }}/{{ item }}"
+    state: absent
+  loop:
+    - backend/config/default.json
+    - docker/rootfs/etc/nginx/conf.d/dev.conf
+
+- name: Let systemd manage the nginx process.
+  ansible.builtin.replace:
+    path: "{{ nginx_proxy_manager_source_dir }}/docker/rootfs/etc/nginx/nginx.conf"
+    regexp: '^daemon'
+    replace: '#daemon'
+
+- name: Set nginx user.
+  ansible.builtin.replace:
+    path: "{{ nginx_proxy_manager_source_dir }}/docker/rootfs/etc/nginx/nginx.conf"
+    regexp: '^user npm;'
+    replace: 'user nginx;'
+
+- name: Set logrotate user.
+  ansible.builtin.replace:
+    path: "{{ nginx_proxy_manager_source_dir }}/docker/rootfs/etc/logrotate.d/nginx-proxy-manager"
+    regexp: 'su npm npm'
+    replace: 'su nginx nginx'
+
+- name: Find nginx files with relative includes.
+  ansible.builtin.find:
+    paths:
+      - "{{ nginx_proxy_manager_source_dir }}/backend/templates"
+      - "{{ nginx_proxy_manager_source_dir }}/docker/rootfs/etc/nginx"
+    patterns: "*.conf"
+    contains: '.*include conf\.d'
+    recurse: true
+  register: nginx_proxy_manager_relative_includes
+
+- name: Use absolute paths in nginx includes.
+  ansible.builtin.replace:
+    path: "{{ item.path }}"
+    regexp: 'include conf\.d'
+    replace: 'include /etc/nginx/conf.d'
+  loop: "{{ nginx_proxy_manager_relative_includes.files }}"
+  loop_control:
+    label: "{{ item.path }}"
+
+- name: Copy certbot configuration.
+  ansible.builtin.copy:
+    src: "{{ nginx_proxy_manager_source_dir }}/docker/rootfs/etc/letsencrypt.ini"
+    dest: /etc/letsencrypt.ini
+    remote_src: true
+    owner: root
+    group: root
+    mode: "0644"
+
+- name: Copy logrotate configuration.
+  ansible.builtin.copy:
+    src: "{{ nginx_proxy_manager_source_dir }}/docker/rootfs/etc/logrotate.d/nginx-proxy-manager"
+    dest: /etc/logrotate.d/nginx-proxy-manager
+    remote_src: true
+    owner: root
+    group: root
+    mode: "0644"

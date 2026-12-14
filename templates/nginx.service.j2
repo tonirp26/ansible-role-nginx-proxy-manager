@@ -1,0 +1,17 @@
+[Unit]
+Description=The OpenResty Application Platform
+After=syslog.target network-online.target remote-fs.target nss-lookup.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=nginx
+Group=nginx
+AmbientCapabilities=CAP_NET_BIND_SERVICE
+RuntimeDirectory=nginx
+ExecStartPre=/bin/mkdir -p /tmp/nginx/body
+ExecStartPre=/usr/local/openresty/nginx/sbin/nginx -t
+ExecStart=/usr/local/openresty/nginx/sbin/nginx -g 'daemon off;'
+
+[Install]
+WantedBy=multi-user.target
